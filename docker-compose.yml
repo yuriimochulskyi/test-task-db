@@ -1,0 +1,66 @@
+services:
+  db-primary:
+    build: .
+    container_name: db-primary
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: transactions_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./init:/docker-entrypoint-initdb.d
+      - ./sql:/app/sql
+      - ./config/primary/postgresql.conf:/etc/postgresql/postgresql.conf
+      - ./config/primary/pg_hba.conf:/etc/postgresql/pg_hba.conf
+      - pg_primary_data:/var/lib/postgresql/data
+    command: postgres -c 'config_file=/etc/postgresql/postgresql.conf'
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pg-network
+
+  db-replica:
+    build: .
+    container_name: db-replica
+    environment:
+      PGPASSWORD: password
+    ports:
+      - "5433:5432"
+    depends_on:
+      db-primary:
+        condition: service_healthy
+    volumes:
+      - pg_replica_data:/var/lib/postgresql/data
+    # This command uses pg_basebackup to clone the primary if the data dir is empty
+    command: >
+      bash -c " if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then
+        echo 'Cloning from primary...'
+        pg_basebackup -h db-primary -D /var/lib/postgresql/data -U postgres -v -P -R --wal-method=stream
+      fi; docker-entrypoint.sh postgres -c 'hot_standby=on' "
+    networks:
+      - pg-network
+
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: root
+    ports:
+      - "5050:80"
+    depends_on:
+      - db-primary
+    networks:
+      - pg-network
+
+networks:
+  pg-network:
+    driver: bridge
+
+volumes:
+  pg_primary_data:
+  pg_replica_data:
